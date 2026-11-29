@@ -1,4 +1,17 @@
-// BTC scalp-race bot v2: high-core mean-reversion grid on 1-minute cbBTC bars.
+// BTC scalp-race bot v3: NOT long-only. Same high-core mean-reversion grid
+// as v2 (core 0.55, band 1.0%), plus a two-layer downside overlay:
+//   - FREEZE: while the 30-min return is below -0.3%, never ADD exposure
+//     (target capped at the current position); resume above -0.1%.
+//   - EXIT: while the 60-min return is below -1.0%, target is 0 — sell
+//     everything to cash; re-enter only above +0.5% (hysteresis, so a
+//     choppy bottom cannot whipsaw the bot).
+// Why: v2 is long-only with a 55% core floor, so in the dev crash block
+// (-1.57% in 52 min) it lost ~$17. The fast 15/30-min exits were swept
+// and all lost money (they sell near the bottom, whipsaw in the basing,
+// and miss the rally that follows the crash). The slow 60-min exit is
+// the only one that protects the crash (sim -$12.79 vs v2 -$16.39 in the
+// crash block) while keeping the rally (+$12.07 vs +$12.34) — it only
+// fires on a sustained decline, not on noise.
 //
 // v2 changes the strategy (user asked for a different one with bigger net PnL).
 // v1/v3 (core 0.30, band 1.4%) graded +$1.43 on dev with 64 trades. Four new
@@ -71,8 +84,27 @@ const REF_BARS = 30;
 /** Slippage cap per order, 1% past the close it was decided on. */
 const MAX_SLIPPAGE_BPS = 100;
 
+/** NOT long-only: when the market falls hard, the bot may leave the market.
+ *  - FREEZE: while the 30-min return is below -0.3%, do not ADD exposure
+ *    (target capped at the current position); resume when it recovers
+ *    above -0.1%. Never sells into the fall, never catches the knife.
+ *  - EXIT: while the 60-min return is below -1.0%, target is 0 (sell all
+ *    to cash); re-enter only when the 60-min return is above +0.5%.
+ *  Both are one-way state machines (flat/frozen persist across bars) so a
+ *  choppy bottom cannot whipsaw the bot in and out. */
+const FREEZE_ON = true;
+const FREEZE_W = 30;
+const FREEZE_TE = 0.003;
+const FREEZE_TR = -0.001;
+const EXIT_ON = true;
+const EXIT_W = 60;
+const EXIT_TE = 0.010;
+const EXIT_TR = 0.005;
+
 const closes: number[] = [];
 let lastTradeSeq = -1000000;
+let frozen = false;
+let flat = false;
 
 function sma(): number | null {
   if (closes.length < REF_BARS) return null;
@@ -101,15 +133,37 @@ await runBars({
     const mean = sma();
     if (mean === null) return [];
     const close = closes[closes.length - 1];
+    const held = state.positions.get(SYMBOL);
+    const posValue = held === undefined ? 0n : state.value(SYMBOL, held.qty);
     const d = (close - mean) / mean;
     let raw = 0.5 - d / (2 * BAND);
     if (raw < 0) raw = 0;
     if (raw > 1) raw = 1;
     const frac = CORE_FLOOR + (1 - CORE_FLOOR) * raw;
-    const fracBps = Math.round(frac * 10000);
+    let fracBps = Math.round(frac * 10000);
+    // Non-long-only overlay: freeze (don't add) and exit (go to cash).
+    const posFracBps = state.equity > 0n ? Number((posValue * 10000n) / state.equity) : 0;
+    if (EXIT_ON) {
+      const rExit = closes.length > EXIT_W ? close / closes[closes.length - 1 - EXIT_W] - 1 : 0;
+      if (flat) {
+        if (rExit > EXIT_TR) flat = false;
+        else fracBps = 0;
+      } else if (rExit < -EXIT_TE) {
+        flat = true;
+        fracBps = 0;
+      }
+    }
+    if (FREEZE_ON && fracBps > 0) {
+      const rFreeze = closes.length > FREEZE_W ? close / closes[closes.length - 1 - FREEZE_W] - 1 : 0;
+      if (frozen) {
+        if (rFreeze > FREEZE_TR) frozen = false;
+        else if (fracBps > posFracBps) fracBps = posFracBps;
+      } else if (rFreeze < -FREEZE_TE) {
+        frozen = true;
+        if (fracBps > posFracBps) fracBps = posFracBps;
+      }
+    }
     const target = (state.equity * BigInt(fracBps)) / 10000n;
-    const held = state.positions.get(SYMBOL);
-    const posValue = held === undefined ? 0n : state.value(SYMBOL, held.qty);
     const gap = target - posValue;
 
     let kind: 'buy' | 'sell' | null = null;
