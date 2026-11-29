@@ -8,9 +8,9 @@ A scalp race on 1-minute bars with a one-bar (60 s) fill latency, not high-frequ
 
 ## The bot
 
-`main.ts` is a mean-reversion grid on 1-minute cbBTC bars. Target exposure follows the price's deviation from its 30-bar mean: fully long 1.4% below the mean, down to a 30% core floor 1.4% above it. Orders are sliced into $100 lots (cost-neutral in this replay, and each filled lot counts toward the race's 20-trade guardrail). A top-up rule trades one lot toward target after 8 quiet bars when the gap is $40+, only when the last 5 minutes are not still running against the trade.
+`main.ts` is a mean-reversion grid on 1-minute cbBTC bars. Target exposure follows the price's deviation from its 30-bar mean: fully long 1.0% below the mean, down to a 55% core floor 1.0% above it — the higher core captures the market's drift instead of fighting it (v1 used a 30% core and 1.4% band). Orders are sliced into $100 lots (cost-neutral in this replay, and each filled lot counts toward the race's 20-trade guardrail). A top-up rule trades one lot toward target after 8 quiet bars when the gap is $40+, only when the last 5 minutes are not still running against the trade.
 
-Local grade on the frozen dev window (kit `grade-local`): **net PnL +$1.43, 64 trades, 0 rejected, max drawdown 1.66%, deterministic**.
+Local grade on the frozen dev window (kit `grade-local`): **net PnL +$3.72, 51 trades, 0 rejected, max drawdown 1.85%, deterministic**.
 
 ## Run it
 
