@@ -10,7 +10,9 @@ A scalp race on 1-minute bars with a one-bar (60 s) fill latency, not high-frequ
 
 `main.ts` is a mean-reversion grid on 1-minute cbBTC bars. Target exposure follows the price's deviation from its 30-bar mean: fully long 1.0% below the mean, down to a 55% core floor 1.0% above it — the higher core captures the market's drift instead of fighting it (v1 used a 30% core and 1.4% band). Orders are sliced into $100 lots (cost-neutral in this replay, and each filled lot counts toward the race's 20-trade guardrail). A top-up rule trades one lot toward target after 8 quiet bars when the gap is $40+, only when the last 5 minutes are not still running against the trade.
 
-Local grade on the frozen dev window (kit `grade-local`): **net PnL +$3.72, 51 trades, 0 rejected, max drawdown 1.85%, deterministic**.
+v3 is NOT long-only. Two overlays sit on top of the grid: a freeze (while the 30-minute return is below −0.3%, never add exposure — the target is capped at the current position) and an exit (while the 60-minute return is below −1.0%, the target is 0 — sell everything to cash; re-enter only when the 60-minute return is above +0.5%). Both are one-way state machines with hysteresis, so a choppy bottom cannot whipsaw the bot in and out. Fast 15/30-minute exits were swept and all lost money — they sell near the bottom and miss the rally that follows a crash — only the slow 60-minute exit protects the downside while keeping the rally.
+
+Local grade on the frozen dev window (kit `grade-local`): **net PnL +$0.59, 47 trades, 0 rejected, max drawdown 1.68%, deterministic**. In the dev crash block (−1.57% in 52 minutes) v3 loses −$13.65 vs v2's −$17.07, and in the rally block it is identical to v2 (+$11.97, 21 trades).
 
 ## Run it
 
