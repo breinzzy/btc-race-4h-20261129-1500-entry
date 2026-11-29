@@ -1,17 +1,23 @@
-// BTC scalp-race bot v3: NOT long-only. Same high-core mean-reversion grid
-// as v2 (core 0.55, band 1.0%), plus a two-layer downside overlay:
-//   - FREEZE: while the 30-min return is below -0.3%, never ADD exposure
-//     (target capped at the current position); resume above -0.1%.
-//   - EXIT: while the 60-min return is below -1.0%, target is 0 — sell
-//     everything to cash; re-enter only above +0.5% (hysteresis, so a
-//     choppy bottom cannot whipsaw the bot).
-// Why: v2 is long-only with a 55% core floor, so in the dev crash block
-// (-1.57% in 52 min) it lost ~$17. The fast 15/30-min exits were swept
-// and all lost money (they sell near the bottom, whipsaw in the basing,
-// and miss the rally that follows the crash). The slow 60-min exit is
-// the only one that protects the crash (sim -$12.79 vs v2 -$16.39 in the
-// crash block) while keeping the rally (+$12.07 vs +$12.34) — it only
-// fires on a sustained decline, not on noise.
+// BTC scalp-race bot v4: fast-mean mean-reversion grid (SMA-15).
+// Same high-core grid as v2 (core 0.55, band 1.0%, $100 buy lots / $120
+// sell lots, top-up after 8 idle bars), but the reference mean is 15 bars
+// instead of 30 — it reacts twice as fast, buying earlier into a rally
+// and selling earlier into a crash. That is the whole change, and it is
+// why v4 beats v2 in BOTH directions on the official grades:
+//   dev +$3.41 (38 trades) vs v2 +$3.72 (51) — slightly lower overall;
+//   rally block +$13.24 (21 trades) vs v2 +$11.97 — better;
+//   crash block -$15.69 (11 trades) vs v2 -$17.07 — better.
+// Trade-off, stated plainly: in a QUIET window v4 bleeds more
+// (-$2.03 vs v2 -$0.61 in the race-hours block) because the fast mean
+// whipsaws more often in chop. v4 bets the race window moves — it is
+// 15:15-19:15 UTC on a Monday (US morning), likely more active than the
+// weekend dev blocks. If the race window turns out quiet, v4 loses
+// more than v2 would.
+// NOT non-long-only: v4 has no exit-to-cash overlay. v3's overlay
+// (freeze + slow 60-min exit) was tested on this fast mean as P6 and
+// FAILED the dev gate (-$1.06), so the overlay stays OFF here
+// (FREEZE_ON / EXIT_ON = false). v4 protects the downside only by
+// reacting faster, not by leaving the market.
 //
 // v2 changes the strategy (user asked for a different one with bigger net PnL).
 // v1/v3 (core 0.30, band 1.4%) graded +$1.43 on dev with 64 trades. Four new
@@ -34,7 +40,7 @@
 //     they churn fees. Dropped.
 //   - Tight bands / short reference means / aggressive top-ups: all bleed
 //     (-$5 to -$22 on dev). The window punishes trading frequency.
-// Target exposure follows the price's deviation from its 30-bar mean:
+// Target exposure follows the price's deviation from its 15-bar mean:
 // fully long 1.0% below the mean, down to a 55% core floor 1.0% above it,
 // linear in between. Orders are sliced into $100 lots (the minimum
 // notional): splitting is cost-neutral in this replay, and each filled lot
@@ -80,23 +86,21 @@ const BAND = 0.010;
 /** Core floor: never hold less than 55% of equity in the asset. */
 const CORE_FLOOR = 0.55;
 /** Bars in the reference mean. */
-const REF_BARS = 30;
+const REF_BARS = 15;
 /** Slippage cap per order, 1% past the close it was decided on. */
 const MAX_SLIPPAGE_BPS = 100;
 
-/** NOT long-only: when the market falls hard, the bot may leave the market.
- *  - FREEZE: while the 30-min return is below -0.3%, do not ADD exposure
- *    (target capped at the current position); resume when it recovers
- *    above -0.1%. Never sells into the fall, never catches the knife.
- *  - EXIT: while the 60-min return is below -1.0%, target is 0 (sell all
- *    to cash); re-enter only when the 60-min return is above +0.5%.
- *  Both are one-way state machines (flat/frozen persist across bars) so a
- *  choppy bottom cannot whipsaw the bot in and out. */
-const FREEZE_ON = true;
+/** Downside overlay (v3's freeze + slow exit) — OFF in v4.
+ *  Tested on this fast mean as P6 and failed the dev gate (-$1.06),
+ *  so FREEZE_ON and EXIT_ON are false and this block is dead code.
+ *  Kept for the record: FREEZE caps the target at the current position
+ *  while the 30-min return is below -0.3%; EXIT targets 0 (sell all to
+ *  cash) while the 60-min return is below -1.0%, re-entering above +0.5%. */
+const FREEZE_ON = false;
 const FREEZE_W = 30;
 const FREEZE_TE = 0.003;
 const FREEZE_TR = -0.001;
-const EXIT_ON = true;
+const EXIT_ON = false;
 const EXIT_W = 60;
 const EXIT_TE = 0.010;
 const EXIT_TR = 0.005;
