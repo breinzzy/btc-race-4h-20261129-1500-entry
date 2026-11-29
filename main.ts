@@ -1,33 +1,44 @@
-// BTC scalp-race bot: mean-reversion grid on 1-minute cbBTC bars.
+// BTC scalp-race bot v2: high-core mean-reversion grid on 1-minute cbBTC bars.
 //
-// Strategy (found by backtesting the frozen 24h dev window, 1440 bars):
-//   - The dev window is a narrow, oscillating market: price range only ~3%,
-//     1-minute returns have sd ~5.7 bps, 35% of bars are flat, and every
-//     trend-following entry tested (EMA cross, MACD, breakout, momentum)
-//     lost money after the ~26 bps full-size round-trip cost. The official
-//     grade of the kit's ema-cross baseline confirms it: -$91.37 on dev.
-//     Buy-and-hold made +$6.39. The edge that survives is mean reversion
-//     around a slow moving average, traded in small slices.
-//   - Target exposure follows the price's deviation from its 30-bar mean:
-//     fully long when 1.4% below the mean, down to a 30% core floor when
-//     1.4% above it, linear in between. The core floor keeps the drift
-//     (+1.04% over dev) working for us instead of sitting in cash.
-//   - Orders are sliced into $100 lots (the minimum notional): splitting
-//     is cost-neutral in this replay (the rules say so, and the harness
-//     prices a chain of fills exactly as one fill), and each filled lot
-//     counts toward the race's 20-trade guardrail.
-//   - Top-up: if 8 bars pass with no trade and the position is still
-//     $40+ away from target, trade one lot toward it, but only when
-//     the last 5 minutes are not still running against the trade.
-//     Sell top-ups are $120 lots: a $100 sell can fill just under $100
-//     at the next open and be rejected as below minimum notional.
-//   - Official local grade (kit grade-local, process driver): dev net
-//     PnL +$1.43, 64 trades, 0 rejected, max drawdown -1.66%, win rate
-//     1.00, deterministic (L1 regrade reproduced byte for byte). The
-//     first version graded +$3.64 on 29 trades with 4 rejections; the
-//     top-up + $120-sell fix traded $2.21 of PnL for 35 more trades
-//     and zero rejections, because the race needs 20 trades in 240
-//     bars and a quiet window starves a pure grid of decisions.
+// v2 changes the strategy (user asked for a different one with bigger net PnL).
+// v1/v3 (core 0.30, band 1.4%) graded +$1.43 on dev with 64 trades. Four new
+// families were swept in the validated Python simulator (200+ configs) and
+// the best two were graded with the official kit:
+//   - High-core drift capture: raising the core floor captures the dev
+//     window's +1.04% drift instead of fighting it. B&H made +$6.39; the
+//     grid's edge is drift minus trading costs, so a higher core wins.
+//     core 0.55 / band 1.0% won: official +$3.72, 51 trades, 0 rejected.
+//     core 0.50 / band 2.0% graded higher (+$5.67) but only 22 dev trades,
+//     too close to the race's 20-trade guardrail to ship.
+//   - Asymmetric band (buy dips hard, sell rises slow): best +$5.39 in sim
+//     but only 40 trades and a worse quiet-block floor; dropped.
+//   - Std-adaptive band: all negative on dev; dropped.
+//   - Freeze-trend (stop buying into a 60m downtrend) and momentum tilt:
+//     freeze helped a little (+$4.18 at core 0.30) but fewer trades; tilt
+//     hurt. Both dropped.
+//   - Two-layer fast/slow (SMA-10 wobble on top of the grid): every variant
+//     lost money — 1-minute oscillations do not revert inside the window,
+//     they churn fees. Dropped.
+//   - Tight bands / short reference means / aggressive top-ups: all bleed
+//     (-$5 to -$22 on dev). The window punishes trading frequency.
+// Target exposure follows the price's deviation from its 30-bar mean:
+// fully long 1.0% below the mean, down to a 55% core floor 1.0% above it,
+// linear in between. Orders are sliced into $100 lots (the minimum
+// notional): splitting is cost-neutral in this replay, and each filled lot
+// counts toward the race's 20-trade guardrail. A top-up rule trades one
+// lot toward target after 8 quiet bars when the gap is $40+, only when
+// the last 5 minutes are not still running against the trade. Sell lots
+// are $120: a $100 sell can fill just under $100 at the next open and be
+// rejected as below minimum notional.
+// Official local grade v2 (kit grade-local, process driver): dev net PnL
+// +$3.72, 51 trades, 0 rejected, max drawdown -1.85%, win rate 1.00,
+// deterministic (L1 regrade reproduced byte for byte).
+//
+// Known trade-off, stated plainly: the race window is only 240 bars, and
+// every positive-PnL variant found trades ~10 per quiet 240-bar block in
+// simulation, so the 20-trade guardrail in a quiet race window is a risk
+// shared by all of them. Variants that clear 20 trades in every block
+// lose money on dev, so they were not shipped.
 //
 // Determinism: only the bar closes drive decisions (no wall clock, no
 // randomness, no network, no files). All money math is bigint quote
@@ -52,9 +63,9 @@ const TOPUP_GAP = 40n * UNIT;
 /** Top-up: only after this many bars with no trade. */
 const TOPUP_IDLE_BARS = 8;
 /** Mean-reversion band: full long at -BAND below the mean, core floor at +BAND above. */
-const BAND = 0.014;
-/** Core floor: never hold less than 30% of equity in the asset. */
-const CORE_FLOOR = 0.3;
+const BAND = 0.010;
+/** Core floor: never hold less than 55% of equity in the asset. */
+const CORE_FLOOR = 0.55;
 /** Bars in the reference mean. */
 const REF_BARS = 30;
 /** Slippage cap per order, 1% past the close it was decided on. */
